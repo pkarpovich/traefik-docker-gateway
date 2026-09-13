@@ -3,6 +3,37 @@
 This repository contains a Docker Compose setup for running a Traefik gateway. Traefik serves as a reverse proxy and
 load balancer, simplifying the deployment and routing of services with automatic SSL/TLS encryption via Let's Encrypt.
 
+## Tailscale DERP relay
+
+`compose-derp.yml` runs a private [DERP](https://tailscale.com/kb/1118/custom-derp-servers) relay for the tailnet, deployed separately: `docker compose -f compose-derp.yml up -d --build`. It exists because both ends of the family's connections sit behind CGNAT (Netia at home, the Belarusian operators on the other side), so those connections are relayed, and Tailscale's shared Warsaw relay measured 22 Mbit/s against 780 Mbit/s direct - Plex from home buffers at that rate. A relay only forwards WireGuard packets it cannot decrypt; a private one on this droplet is bounded by the droplet's port and the home uplink instead.
+
+Traefik terminates TLS on `derp.pkarpovich.dev` (a DNS-only Cloudflare record, the proxy would break the protocol switch) and forwards the DERP upgrade to derper on plain HTTP; derper serves TLS itself only when bound to `:443`, which Traefik owns. STUN is UDP and bypasses Traefik: `3478/udp` is published on the host. `--verify-clients` asks the host's tailscaled which nodes belong to the tailnet and admits nothing else.
+
+The tailnet has to be told about it in the policy file (admin console, Access controls). `OmitDefaultRegions` is deliberate: nodes pick their home relay by latency, and from home Tailscale's Warsaw (8 ms) would always beat Frankfurt (25 ms), so the private relay would never be used. The cost is that with the droplet down, relayed connections have no fallback until it is back; direct connections are unaffected.
+
+```json
+"derpMap": {
+  "OmitDefaultRegions": true,
+  "Regions": {
+    "900": {
+      "RegionID": 900,
+      "RegionCode": "lasso",
+      "RegionName": "lasso (Frankfurt)",
+      "Nodes": [{
+        "Name": "lasso",
+        "RegionID": 900,
+        "HostName": "derp.pkarpovich.dev",
+        "IPv4": "46.101.182.43",
+        "DERPPort": 443,
+        "STUNPort": 3478
+      }]
+    }
+  }
+}
+```
+
+Checks: `curl -si https://derp.pkarpovich.dev/derp/probe` answers 200 through Traefik; `tailscale netcheck` on any node lists region `lasso` once the policy is applied; `tailscale ping <peer>` on a relayed pair reports `via DERP(lasso)`.
+
 ## Configuration
 
 Before starting, you need to set up your environment variables. Copy `.env.example` to `.env` and configure:
