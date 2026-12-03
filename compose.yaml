@@ -1,6 +1,6 @@
 services:
   gateway:
-    image: traefik:v3.5
+    image: traefik:v3.8
     restart: unless-stopped
     logging:
       driver: json-file
